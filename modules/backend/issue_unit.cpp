@@ -564,9 +564,6 @@ void IssueUnit::issue()
         if (m_stats.perf() && ret) {
             ++m_stats.issue.issued_insts;
             ++inst->perf_issued_uops;
-            if (inst->fetch_id == m_stats.frontend.fetch_id) {
-                m_stats.frontend.fetch_id = 0;
-            }
         }
         if (!ret) {
             inst->store_issue_half = StoreIssueHalf::NONE;
@@ -640,31 +637,6 @@ void IssueUnit::issue()
     }
 }
 
-BubbleCause IssueUnit::classify_bubble() const
-{
-    if (m_stats.frontend.fetch_id != 0) {
-        return BubbleCause::Recovery;
-    }
-    if (!m_int_q.empty() || !m_ls_q.empty() || !m_fp_q.empty()
-        || !m_vec_q.empty() || !m_tensor_q.empty()) {
-        return BubbleCause::NoReady;
-    }
-    switch (m_stats.rename_stall) {
-    case BubbleCause::Lsq:
-    case BubbleCause::Rob:
-    case BubbleCause::FreeList:
-    case BubbleCause::VecFreeList:
-    case BubbleCause::TileFreeList:
-        return m_stats.rename_stall;
-    default:
-        break;
-    }
-    if (m_stats.frontend.icache_wait) {
-        return BubbleCause::ICache;
-    }
-    return BubbleCause::FetchBw;
-}
-
 void IssueUnit::account_issue_slots(u32 int_issued, u32 ls_issued, u64 fu_busy)
 {
     m_stats.issue.fu_busy_count += fu_busy;
@@ -680,20 +652,6 @@ void IssueUnit::account_issue_slots(u32 int_issued, u32 ls_issued, u64 fu_busy)
     const u32 e_empty = fu_states.alu_aval + fu_states.bru_aval
         + fu_states.agu_aval + fu_states.std_aval;
     const u32 bubble_n = std::min(i_empty, e_empty);
-    const u32 fu_limited = i_empty - bubble_n;
-    const BubbleCause cause = classify_bubble();
-
-    m_stats.bubble_slots[static_cast<size_t>(cause)] += bubble_n;
-    m_stats.bubble_slots[static_cast<size_t>(BubbleCause::FuBusy)] += fu_limited;
-    m_stats.frontend.fetch_bubbles += bubble_n;
-    if (cause == BubbleCause::Recovery) {
-        m_stats.frontend.recovery_slots += bubble_n;
-        // fetch_id 目前仅在 BRANCH_MISPRED 时置位
-        const size_t typ = static_cast<size_t>(FlushType::BRANCH_MISPRED);
-        m_stats.issue.recovery_slots_by_type[typ] += bubble_n;
-    }
-
-    account_mem_stalls(int_issued + ls_issued);
 }
 
 bool IssueUnit::rob_head_store_blocked() const
@@ -709,34 +667,6 @@ bool IssueUnit::rob_head_store_blocked() const
         return false;
     }
     return !m_lsu->store_commit_ready(head->inst->rid);
-}
-
-void IssueUnit::account_mem_stalls(u32 issued_uops)
-{
-    if (!m_lsu) {
-        return;
-    }
-
-    // MemStalls.AnyLoad：本拍没有 uop 发射执行，且存在尚未完成的在途 Load
-    if (issued_uops == 0 && m_lsu->has_outstanding_load()) {
-        ++m_stats.mem_stall_any_load;
-        return;
-    }
-
-    // MemStalls.Stores：吞吐偏低，同时 Store 资源/发射条件卡住后续执行
-    const u32 width = static_cast<u32>(m_int_issue_width + m_ls_issue_width);
-    const bool low_throughput = width == 0 ? (issued_uops == 0) : (issued_uops * 2 <= width);
-    if (!low_throughput) {
-        return;
-    }
-
-    const bool store_limited =
-        m_stats.rename_stall == BubbleCause::Lsq
-        || m_lsu->store_resource_limited()
-        || rob_head_store_blocked();
-    if (store_limited) {
-        ++m_stats.mem_stall_stores;
-    }
 }
 
 void IssueUnit::retire_executed(std::vector<MInstPtr>& inst_q)

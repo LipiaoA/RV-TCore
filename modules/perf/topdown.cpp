@@ -107,7 +107,9 @@ const char* bubble_cause_name(BubbleCause cause)
     case BubbleCause::None: return "None";
     case BubbleCause::Recovery: return "Recovery";
     case BubbleCause::NoReady: return "NoReady";
-    case BubbleCause::Lsq: return "Lsq";
+    case BubbleCause::Ldq: return "Ldq";
+    case BubbleCause::Stq: return "Stq";
+    case BubbleCause::IqFull: return "IqFull";
     case BubbleCause::Rob: return "Rob";
     case BubbleCause::FreeList: return "FreeList";
     case BubbleCause::VecFreeList: return "VecFreeList";
@@ -115,6 +117,7 @@ const char* bubble_cause_name(BubbleCause cause)
     case BubbleCause::ICache: return "ICache";
     case BubbleCause::FetchBw: return "FetchBw";
     case BubbleCause::FuBusy: return "FuBusy";
+    case BubbleCause::Frontend: return "Frontend";
     case BubbleCause::COUNT: break;
     }
     return "?";
@@ -241,8 +244,9 @@ Topdown::~Topdown()
 
 void Topdown::analyze()
 {
-    const u32 issue_width = m_core_config.issue_config().int_issue_width +
-                            m_core_config.issue_config().ls_issue_width;
+    // const u32 issue_width = m_core_config.issue_config().int_issue_width +
+    //                         m_core_config.issue_config().ls_issue_width;
+    const u32 issue_width = m_core_config.rename_config().width;
 
     m_res = TopdownRes {};
     m_res.issue_width = issue_width;
@@ -269,11 +273,12 @@ void Topdown::analyze()
     m_res.inflight_uops = m_stats.issue.inflight_uops;
 
     const u64 retiring_slots = m_stats.issue.retired_uops;
+    const u64 recovery_slots = slots(BubbleCause::Recovery);
+    const u64 bad_slots = m_stats.rename.dispatched_insts - m_stats.issue.retired_uops
+        +  recovery_slots; // FIXME: replayed uops should be accounted here ?
 
-    const u64 bad_slots = m_stats.issue.issued_insts - m_stats.issue.retired_uops
-        +m_stats.frontend.recovery_slots; // FIXME: replayed uops should be accounted here ?
-
-    const u64 frontend_bubbles = m_stats.frontend.fetch_bubbles - m_stats.frontend.recovery_slots;
+    const u64 frontend_bubbles = slots(BubbleCause::Frontend) - recovery_slots;
+    m_stats.frontend.fetch_bubbles = frontend_bubbles;
 
     // const u64 bad_slots = m_stats.issue.flushed_uops
         // + m_stats.issue.replayed_uops + slots(BubbleCause::Recovery);
@@ -360,10 +365,6 @@ void Topdown::print_stats()
     print_kv("Input Insts", m_stats.rename.input_insts, 2);
     print_kv("Renamed Insts", m_stats.rename.renamed_insts, 2);
     print_kv("Dispatched Insts", m_stats.rename.dispatched_insts, 2);
-    print_kv("ROB Full Stall Cycles", m_stats.rename.rob_full_stall_cycles, 2);
-    print_kv("Free List Stall Cycles", m_stats.rename.free_list_stall_cycles, 2);
-    print_kv("LQ Full Stall Cycles", m_stats.rename.lq_full_stall_cycles, 2);
-    print_kv("SQ Full Stall Cycles", m_stats.rename.sq_full_stall_cycles, 2);
     print_kv("Vec Free List Stall Cycles", m_stats.rename.vec_free_list_stall_cycles, 2);
     print_kv("Tile Free List Stall Cycles", m_stats.rename.tile_free_list_stall_cycles, 2);
     print_kv("Flushed Insts", m_stats.rename.flushed_insts, 2);

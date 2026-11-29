@@ -16,7 +16,9 @@ enum class BubbleCause : u8 {
     None = 0,
     Recovery,
     NoReady,
-    Lsq,
+    Ldq,
+    Stq,
+    IqFull,
     Rob,
     FreeList,
     VecFreeList,
@@ -24,6 +26,7 @@ enum class BubbleCause : u8 {
     ICache,
     FetchBw,
     FuBusy,
+    Frontend,
     COUNT
 };
 
@@ -94,10 +97,6 @@ struct PerfStats {
         u64 input_insts { 0 };
         u64 renamed_insts { 0 };
         u64 dispatched_insts { 0 };
-        u64 rob_full_stall_cycles { 0 };
-        u64 free_list_stall_cycles { 0 };
-        u64 lq_full_stall_cycles { 0 };
-        u64 sq_full_stall_cycles { 0 };
         u64 vec_free_list_stall_cycles { 0 };
         u64 tile_free_list_stall_cycles { 0 };
         u64 flushed_insts { 0 };
@@ -156,7 +155,6 @@ struct PerfStats {
     CommitStats commit;
     FlushStats flush;
     std::array<u64, static_cast<size_t>(BubbleCause::COUNT)> bubble_slots {};
-    BubbleCause rename_stall { BubbleCause::None };
     CacheStats icache {};
     CacheStats dcache {};
     CacheStats itlb {};

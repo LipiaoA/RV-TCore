@@ -1,5 +1,4 @@
 #include "rename_unit.h"
-#include "perf/perf_def.h"
 #include "rob/rob.h"
 #include "issue/issue_unit.h"
 #include "isa/opcode.h"
@@ -14,16 +13,6 @@ bool is_lsq_type(InstType type)
 {
     return type == InstType::LOAD || type == InstType::STA
         || type == InstType::STD || type == InstType::STORE;
-}
-
-void note_rename_stall(PerfStats& stats, BubbleCause cause)
-{
-    if (!stats.perf()) {
-        return;
-    }
-    if (stats.rename_stall == BubbleCause::None) {
-        stats.rename_stall = cause;
-    }
 }
 
 void mark_ptag_used(std::vector<bool>& used, i32 ptag)
@@ -71,9 +60,6 @@ RenameUnit::RenameUnit(const RenameConfig& conf, const RenameDeps& deps)
 
 void RenameUnit::tick() {
     flush();
-    if (m_stats.perf()) {
-        m_stats.rename_stall = BubbleCause::None;
-    }
     r2();
     r1();
     r0();
@@ -97,6 +83,9 @@ void RenameUnit::r0() {
             inst->pc, inst->inst_name.c_str(), inst->fetch_id);
         m_r1_buf.push_back(inst);
         ++n;
+    }
+    if (m_stats.perf()) {
+        m_stats.bubble_slots[static_cast<size_t>(BubbleCause::Frontend)] += m_rename_width - n;
     }
 }
 
@@ -286,32 +275,25 @@ void RenameUnit::r1() {
     while (n < m_rename_width && !m_r1_buf.empty()) {
         MInstPtr inst = m_r1_buf.front();
         bool exception = false;
-
+        if (inst->fetch_id == m_stats.frontend.fetch_id) {
+            m_stats.frontend.fetch_id = 0;
+        }
         if (!inst->fetch_fault) {
             if (needs_gpr_free_entry(inst) && m_free_list.empty()) {
-                if (m_stats.perf()) {
-                    ++m_stats.rename.free_list_stall_cycles;
-                }
-                note_rename_stall(m_stats, BubbleCause::FreeList);
-                LOG_LEVEL1("RenameUnit R1", "free list stall, pc:0x%lx, inst: %s, fetch id: %lu",
+                m_r1_stall_cause = BubbleCause::FreeList;
+                LOG_LEVEL1("RenameUnit R1", "Free List Stall, pc:0x%lx, inst: %s, fetch id: %lu",
                     inst->pc, inst->inst_name.c_str(), inst->fetch_id);
                 break;
             }
             if (needs_vec_free_entry(inst)) {
                 const u32 need = inst->lmul > 1 ? inst->lmul : 1;
                 if (m_vfree_list.size() < need) {
-                    if (m_stats.perf()) {
-                        ++m_stats.rename.vec_free_list_stall_cycles;
-                    }
-                    note_rename_stall(m_stats, BubbleCause::VecFreeList);
+                    m_r1_stall_cause = BubbleCause::VecFreeList;
                     break;
                 }
             }
             if (needs_tile_free_entry(inst) && m_tfree_list.empty()) {
-                if (m_stats.perf()) {
-                    ++m_stats.rename.tile_free_list_stall_cycles;
-                }
-                note_rename_stall(m_stats, BubbleCause::TileFreeList);
+                m_r1_stall_cause = BubbleCause::TileFreeList;
                 break;
             }
 
@@ -339,19 +321,23 @@ void RenameUnit::r1() {
                     inst->fetch_id);
             }
         }
-        if (m_stats.perf()) {
-            ++m_stats.rename.renamed_insts;
-        }
         inst->state = InstState::RENAMED;
         m_r1_buf.pop_front();
         m_r2_buf.push_back(inst);
         ++n;
     }
+    if (m_stats.frontend.fetch_id != 0) {
+        m_r1_stall_cause = BubbleCause::Recovery;
+        m_r1_stall = m_rename_width - n;
+    }
+    if (m_r1_stall_cause != BubbleCause::None) {
+        m_r1_stall = m_rename_width - n;
+    }
 }
 
 void RenameUnit::r2() {
     size_t n = 0;
-    bool stalled = false;
+    BubbleCause stall_cause = BubbleCause::None;
     while (n < m_rename_width && !m_r2_buf.empty()) {
         MInstPtr inst = m_r2_buf.front();
         if (!inst || !inst->valid) {
@@ -361,23 +347,12 @@ void RenameUnit::r2() {
 
         const u32 rob_need = 1;
         if (!m_rob.has_space(rob_need)) {
-            if (m_stats.perf()) {
-                ++m_stats.rename.rob_full_stall_cycles;
-            }
-            note_rename_stall(m_stats, BubbleCause::Rob);
-            stalled = true;
+            stall_cause = BubbleCause::Rob;
             break;
         }
         if (!lsq_resources_available(inst)) {
-            if (m_stats.perf()) {
-                if (inst->type == InstType::LOAD) {
-                    ++m_stats.rename.lq_full_stall_cycles;
-                } else {
-                    ++m_stats.rename.sq_full_stall_cycles;
-                }
-            }
-            note_rename_stall(m_stats, BubbleCause::Lsq);
-            stalled = true;
+            stall_cause = (inst->type == InstType::LOAD) ?
+                BubbleCause::Ldq : BubbleCause::Stq;
             break;
         }
 
@@ -393,11 +368,12 @@ void RenameUnit::r2() {
         }
 
         if (!can_dispatch(inst)) {
+            stall_cause = BubbleCause::IqFull;
             break;
         }
 
         if (!lsq_allocate(inst)) {
-            break;
+            assert(false);
         }
 
         if (!rob_allocate(inst)) {
@@ -419,16 +395,25 @@ void RenameUnit::r2() {
             m_r2_buf.push_front(inst);
             assert(false);
         }
-        if (m_stats.perf()) {
-            ++m_stats.rename.dispatched_insts;
-        }
         save_branch_checkpoint(inst);
         m_r2_buf.pop_front();
         ++n;
     }
-    if (m_stats.perf() && n > 0 && !stalled) {
-        m_stats.rename_stall = BubbleCause::None;
+    if (m_stats.perf()) {
+        m_stats.rename.dispatched_insts += n;
+        if (stall_cause != BubbleCause::None ||
+            m_r1_stall_cause != BubbleCause::None) {
+            u64 bubble = m_rename_width - n;
+            if (m_r1_stall > 0) {
+                bubble = m_r1_stall;
+                stall_cause = m_r1_stall_cause;
+                m_r1_stall = 0;
+                m_r1_stall_cause = BubbleCause::None;
+            }
+            m_stats.bubble_slots[static_cast<size_t>(stall_cause)] += bubble;
+        }
     }
+    return;
 }
 
 void RenameUnit::recycle_phys(i32 phys) {

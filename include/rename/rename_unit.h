@@ -11,6 +11,7 @@
 #include "module_comm.h"
 #include "rename/prf.h"
 #include "rename/checkpoint.h"
+#include "perf/perf_def.h"
 
 class ROB;
 class LSU;
@@ -89,6 +90,8 @@ private:
     std::deque<i32>                     m_tfree_list;
 
     std::deque<MInstPtr>                m_r1_buf;
+    u64                                 m_r1_stall { 0 };
+    BubbleCause                         m_r1_stall_cause { BubbleCause::None };
     std::deque<MInstPtr>                m_r2_buf;
 
     size_t                              m_rename_width { 4 };
