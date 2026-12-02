@@ -84,6 +84,7 @@ struct PerfStats {
         u64 flushed_insts { 0 };
 
         u64 fetch_bubbles { 0 };
+        u64 fetch_latency { 0 };
         u64 recovery_slots { 0 };
 
         u64 latency { 0 };

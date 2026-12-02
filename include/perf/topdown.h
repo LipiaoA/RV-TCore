@@ -48,18 +48,14 @@ typedef struct TopdownRes {
     f64 unaccounted { 0.0 };
 
     // Bad Speculation
-    u64 branch_mispredict_slots { 0 };
-    u64 load_replay_slots { 0 };
-    u64 memory_order_violation_slots { 0 };
-    u64 other_flush_slots { 0 };
-
     f64 branch_mispredict { 0.0 };
-    f64 load_replay { 0.0 };
+    f64 recovery_bubble { 0.0 };
 
-    // Frontend Bound Level
+    // Frontend Bound
     f64 frontend_latency = 0.0;
     f64 frontend_bandwidth = 0.0;
 
+    // Backend Bound
     f64 memory_bound = 0.0;
     f64 core_bound = 0.0;
 

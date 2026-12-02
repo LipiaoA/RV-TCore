@@ -93,6 +93,7 @@ private:
     u64                                 m_r1_stall { 0 };
     BubbleCause                         m_r1_stall_cause { BubbleCause::None };
     std::deque<MInstPtr>                m_r2_buf;
+    BubbleCause                         m_r2_stall_cause { BubbleCause::None };
 
     size_t                              m_rename_width { 4 };
 

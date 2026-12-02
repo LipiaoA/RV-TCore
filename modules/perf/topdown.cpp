@@ -304,8 +304,17 @@ void Topdown::analyze()
         m_res.backend_bound = 0.0;
     }
 
-    m_res.unaccounted = 1.0 - m_res.retiring - m_res.bad_speculation
-        - m_res.frontend_bound - m_res.backend_bound;
+    // Level 2 Analysis
+    // Frontend
+    m_res.frontend_latency = m_stats.frontend.fetch_latency / static_cast<f64>(m_res.total_cycles);
+    m_res.frontend_bandwidth = m_res.frontend_bound - m_res.frontend_latency;
+
+    // Bad Speculation
+    m_res.branch_mispredict = ratio(m_stats.rename.dispatched_insts - m_stats.issue.retired_uops);
+    m_res.recovery_bubble = ratio(slots(BubbleCause::Recovery));
+
+    // Backend
+
 
     // Level 2：Memory Bound = (MemStalls.AnyLoad + MemStalls.Stores) / Clocks
     // Core Bound = Backend Bound - Memory Bound（Memory 不超过 Backend）
@@ -316,29 +325,12 @@ void Topdown::analyze()
     m_res.memory_bound = std::min(mem_frac, m_res.backend_bound);
     m_res.core_bound = m_res.backend_bound - m_res.memory_bound;
 
-    m_res.frontend_latency = ratio(slots(BubbleCause::ICache));
-    m_res.frontend_bandwidth = ratio(bandwidth_slots);
+
 
     const size_t branch_type = static_cast<size_t>(FlushType::BRANCH_MISPRED);
     const size_t replay_type = static_cast<size_t>(FlushType::LOAD_REPLAY);
     const size_t order_type = static_cast<size_t>(FlushType::MEMORY_ORDER);
-    m_res.branch_mispredict_slots =
-        m_stats.issue.flushed_uops_by_type[branch_type]
-        + m_stats.issue.recovery_slots_by_type[branch_type];
-    m_res.load_replay_slots =
-        m_stats.issue.flushed_uops_by_type[replay_type]
-        + m_stats.issue.recovery_slots_by_type[replay_type]
-        + m_stats.issue.replayed_uops;
-    m_res.memory_order_violation_slots =
-        m_stats.issue.flushed_uops_by_type[order_type]
-        + m_stats.issue.recovery_slots_by_type[order_type];
-    const u64 attributed_bad = m_res.branch_mispredict_slots
-        + m_res.load_replay_slots + m_res.memory_order_violation_slots;
-    m_res.other_flush_slots = bad_slots >= attributed_bad
-        ? bad_slots - attributed_bad
-        : 0;
-    m_res.branch_mispredict = ratio(m_res.branch_mispredict_slots);
-    m_res.load_replay = ratio(m_res.load_replay_slots);
+
     return;
 }
 
@@ -360,6 +352,7 @@ void Topdown::print_stats()
     print_kv("Flushed Insts", m_stats.frontend.flushed_insts, 2);
     print_kv("Fetch Bubbles", m_stats.frontend.fetch_bubbles, 2);
     print_kv("Recovery Slots", m_stats.frontend.recovery_slots, 2);
+    print_kv("Fetch Latency", m_stats.frontend.fetch_latency, 2);
 
     print_section("Rename Unit");
     print_kv("Input Insts", m_stats.rename.input_insts, 2);
@@ -459,12 +452,8 @@ void Topdown::print_results()
     print_pct("Unaccounted", m_res.unaccounted, 2);
 
     print_section("Bad Speculation");
-    print_kv("Branch Mispredict Slots", m_res.branch_mispredict_slots, 2);
-    print_kv("Load Replay Slots", m_res.load_replay_slots, 2);
-    print_kv("Memory Order Violation Slots", m_res.memory_order_violation_slots, 2);
-    print_kv("Other Flush Slots", m_res.other_flush_slots, 2);
     print_pct("Branch Mispredict", m_res.branch_mispredict, 2);
-    print_pct("Load Replay", m_res.load_replay, 2);
+    print_pct("Recovery Bubble", m_res.recovery_bubble, 2);
 
     print_section("Frontend Bound");
     print_pct("Frontend Latency", m_res.frontend_latency, 2);
